@@ -26,9 +26,23 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Validate YAML configs
+      - name: Validate YAML configs and n8n workflows
         run: |
-          python -c "import yaml; yaml.safe_load(open('config/triage_rules.yaml')); yaml.safe_load(open('render.yaml')); print('YAML configs valid')"
+          python -c "
+          import json, pathlib, yaml
+          yaml.safe_load(open('config/triage_rules.yaml'))
+          yaml.safe_load(open('render.yaml'))
+          for p in sorted(pathlib.Path('n8n').glob('*.json')):
+              wf = json.loads(p.read_text(encoding='utf-8'))
+              names = {n['name'] for n in wf['nodes']}
+              assert len(names) == len(wf['nodes']), f'Duplicate node names in {p}'
+              for src, out in wf['connections'].items():
+                  assert src in names, f'Missing source {src} in {p}'
+                  for branch in out.get('main', []):
+                      for edge in branch:
+                          assert edge['node'] in names, f'Missing target {edge[\"node\"]} in {p}'
+          print('YAML configs and n8n workflows valid')
+          "
 
       - name: Run automated tests
         run: pytest -v

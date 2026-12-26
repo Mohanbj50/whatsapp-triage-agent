@@ -1,0 +1,222 @@
+{
+  "name": "WhatsApp Triage — Escalation Webhook Handler (FastAPI Companion)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## FastAPI Escalation Handler\n\nCompanion n8n workflow that connects to the Python backend's `ESCALATION_WEBHOOK_URL`.\n\nWhen FastAPI escalates a ticket (`urgent`, `account_security`, `angry`), it POSTs JSON here.\nThis workflow:\n1. Validates the optional Bearer token (`ESCALATION_WEBHOOK_TOKEN`).\n2. Splits **Urgent (15m SLA)** vs standard escalations.\n3. Sends formatted **Slack** alerts (and is ready to attach Jira/Zendesk/Email/Google Sheets nodes).\n4. Returns `200 OK`.",
+        "height": 210,
+        "width": 460,
+        "color": 5
+      },
+      "id": "b2000000-0000-4000-8000-000000000001",
+      "name": "Companion Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 100]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "triage-escalation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000002",
+      "name": "Receive Escalation Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 380],
+      "webhookId": "triage-escalation-receiver"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst body = req.body || req;\nconst headers = req.headers || {};\nconst expectedToken = $env.ESCALATION_WEBHOOK_TOKEN || '';\n\nif (expectedToken) {\n  const auth = headers.authorization || headers.Authorization || '';\n  if (auth !== `Bearer ${expectedToken}`) {\n    return [{ json: { authorized: false, statusCode: 401, error: 'Invalid escalation token' } }];\n  }\n}\n\nreturn [{\n  json: {\n    authorized: true,\n    ticket_id: body.ticket_id,\n    sender_name: body.sender_name || 'Customer',\n    sender_wa_id: body.sender_wa_id || '',\n    queue: body.queue || 'general-support',\n    priority: String(body.priority || 'medium').toLowerCase(),\n    category: body.category || 'general',\n    sentiment: body.sentiment || 'neutral',\n    sla_minutes: body.sla_minutes || 60,\n    reason: body.reason || 'Flagged for human review',\n    summary: body.summary || '',\n    entities: body.entities || {},\n    text: body.text || `Escalated WhatsApp ticket #${body.ticket_id}`\n  }\n}];"
+      },
+      "id": "b2000000-0000-4000-8000-000000000003",
+      "name": "Verify Token & Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 380]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-auth",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000004",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 380]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'Unauthorized' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "b2000000-0000-4000-8000-000000000005",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 560]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-urgent",
+              "leftValue": "={{ $json.priority }}",
+              "rightValue": "urgent",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000006",
+      "name": "Is Urgent (15m SLA)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [920, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_URGENT_WEBHOOK_URL || $env.SLACK_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: `<!channel> 🔥 *URGENT ESCALATION (SLA ${$json.sla_minutes}m)*\\n${$json.text}` } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "b2000000-0000-4000-8000-000000000007",
+      "name": "Slack Urgent Channel Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 260],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: $json.text } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "b2000000-0000-4000-8000-000000000008",
+      "name": "Slack Support Queue Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 440],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, routed_ticket_id: $('Verify Token & Normalize').item.json.ticket_id, priority: $('Verify Token & Normalize').item.json.priority } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b2000000-0000-4000-8000-000000000009",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 340]
+    }
+  ],
+  "connections": {
+    "Receive Escalation Webhook": {
+      "main": [
+        [{ "node": "Verify Token & Normalize", "type": "main", "index": 0 }]
+      ]
+    },
+    "Verify Token & Normalize": {
+      "main": [
+        [{ "node": "Authorized?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Authorized?": {
+      "main": [
+        [{ "node": "Is Urgent (15m SLA)?", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Is Urgent (15m SLA)?": {
+      "main": [
+        [{ "node": "Slack Urgent Channel Alert", "type": "main", "index": 0 }],
+        [{ "node": "Slack Support Queue Alert", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack Urgent Channel Alert": {
+      "main": [
+        [{ "node": "Respond 200 OK", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack Support Queue Alert": {
+      "main": [
+        [{ "node": "Respond 200 OK", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {},
+  "tags": []
+}

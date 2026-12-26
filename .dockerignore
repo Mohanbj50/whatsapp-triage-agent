@@ -10,4 +10,5 @@ data/*.db-shm
 tests/
 docs/
 assets/
+n8n/
 README.md

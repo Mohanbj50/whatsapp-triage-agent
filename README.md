@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white" alt="Docker Ready" />
   <img src="https://img.shields.io/badge/SQLite-WAL%20Mode-003B57?logo=sqlite&logoColor=white" alt="SQLite WAL" />
+  <img src="https://img.shields.io/badge/n8n-Blueprints%20Included-EA4B71?logo=n8n&logoColor=white" alt="n8n Blueprints" />
 </p>
 
 > **Try it right now (no setup required):** [https://mohanbj50.github.io/whatsapp-triage-agent/](https://mohanbj50.github.io/whatsapp-triage-agent/) — interactive simulator mirroring the real rule-based classifier, entity extraction, queue routing, SLA timers, escalation alerts, and human agent handoff console.
@@ -138,6 +139,17 @@ Automated suite (`tests/test_agent.py`) covers webhook verification, HMAC signat
 
 ---
 
+## n8n Workflow Blueprints
+
+Prefer visual low-code automation? Import either ready-to-use JSON workflow from [`n8n/`](n8n/README.md):
+
+- **[`n8n/whatsapp_triage_workflow.json`](n8n/whatsapp_triage_workflow.json)** — **Standalone** WhatsApp → Gemini (with deterministic JS fallback) → Meta Auto-Reply → Slack Escalation workflow.
+- **[`n8n/escalation_handler_workflow.json`](n8n/escalation_handler_workflow.json)** — **FastAPI companion** triggered via `ESCALATION_WEBHOOK_URL` that routes Urgent (15m SLA) vs standard alerts to Slack/CRM/Sheets.
+
+See [n8n/README.md](n8n/README.md) for import instructions and environment variables.
+
+---
+
 ## Project Structure
 
 ```text
@@ -155,6 +167,10 @@ whatsapp-triage-agent/
 │   └── static/index.html   # Self-contained triage console & simulator UI
 ├── config/
 │   └── triage_rules.yaml   # Customizable categories, queues, SLAs & prompt rules
+├── n8n/
+│   ├── whatsapp_triage_workflow.json     # Standalone n8n workflow blueprint
+│   ├── escalation_handler_workflow.json  # FastAPI escalation companion workflow
+│   └── README.md                         # n8n import & setup guide
 ├── docs/
 │   └── index.html          # Public GitHub Pages interactive live demo
 ├── assets/
@@ -162,7 +178,7 @@ whatsapp-triage-agent/
 ├── tests/
 │   └── test_agent.py       # Automated pytest test suite (8 tests)
 ├── .github/workflows/
-│   └── ci.yml              # GitHub Actions CI (pytest + YAML validation)
+│   └── ci.yml              # GitHub Actions CI (pytest + YAML/n8n validation)
 ├── Dockerfile
 └── render.yaml
 ```
