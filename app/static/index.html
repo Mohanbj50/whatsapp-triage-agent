@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="WhatsApp customer support triage console with automated AI classification, routing, escalation, and live message simulator." />
+  <title>WhatsApp Triage Console</title>
+  <style>
+    :root {
+      --bg: #f4f6f5;
+      --surface: #ffffff;
+      --surface-subtle: #f8faf9;
+      --border: #dfe5e1;
+      --border-strong: #c9d2cc;
+      --text: #16201a;
+      --text-muted: #5a6a60;
+      --text-light: #7c8a81;
+      --accent: #0f7a53;
+      --accent-hover: #0c6544;
+      --accent-soft: #e6f4ee;
+      --outbound-bot: #eef5f2;
+      --outbound-agent: #0f7a53;
+      --urgent: #c8332b;
+      --urgent-soft: #fceceb;
+      --high: #b85c00;
+      --high-soft: #fff2e5;
+      --medium: #1d5ca8;
+      --medium-soft: #e9f2fc;
+      --low: #4b5c52;
+      --low-soft: #eef2ef;
+      --shadow-sm: 0 1px 2px rgba(22, 32, 26, 0.05);
+      --shadow-md: 0 8px 24px rgba(22, 32, 26, 0.08);
+      --radius: 10px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 16px 20px 20px;
+      gap: 14px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .dot.warn { background: var(--high); }
+
+    /* Buttons */
+    button, .btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 550;
+      padding: 7px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+    button:hover { background: var(--surface-subtle); border-color: var(--border-strong); }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-subtle {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: transparent;
+    }
+    .btn-subtle:hover { background: #d6ede3; border-color: transparent; }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      margin-top: 2px;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .kpi-sub {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-light);
+    }
+    .kpi-value.urgent { color: var(--urgent); }
+    .kpi-value.accent { color: var(--accent); }
+
+    /* Main Split Workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: 380px minmax(0, 1fr);
+      gap: 14px;
+      flex: 1;
+      min-height: 540px;
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    /* Queue Filters & List */
+    .filters {
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .filter-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    input, select, textarea {
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 10px;
+      outline: none;
+      width: 100%;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(15, 122, 83, 0.12);
+    }
+
+    .ticket-list {
+      overflow-y: auto;
+      flex: 1;
+    }
+    .ticket-item {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.12s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .ticket-item:hover { background: var(--surface-subtle); }
+    .ticket-item.active {
+      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      padding-left: 11px;
+    }
+    .ticket-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ticket-sender {
+      font-weight: 600;
+      font-size: 13.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ticket-time {
+      font-size: 11.5px;
+      color: var(--text-light);
+      flex-shrink: 0;
+    }
+    .ticket-preview {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .badge-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: capitalize;
+      letter-spacing: 0.01em;
+    }
+    .prio-urgent { background: var(--urgent-soft); color: var(--urgent); }
+    .prio-high { background: var(--high-soft); color: var(--high); }
+    .prio-medium { background: var(--medium-soft); color: var(--medium); }
+    .prio-low { background: var(--low-soft); color: var(--low); }
+    .status-escalated { background: var(--urgent-soft); color: var(--urgent); }
+    .status-auto_resolved { background: var(--accent-soft); color: var(--accent); }
+    .status-resolved { background: var(--low-soft); color: var(--low); }
+    .status-open { background: var(--medium-soft); color: var(--medium); }
+    .queue-tag {
+      background: #f0f3f1;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    /* Ticket Detail */
+    .detail-empty {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 24px;
+      text-align: center;
+      color: var(--text-muted);
+      gap: 10px;
+    }
+    .detail-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 14px;
+      flex-wrap: wrap;
+      background: var(--surface);
+    }
+    .detail-title {
+      font-size: 16px;
+      font-weight: 650;
+      margin: 0;
+    }
+    .detail-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .controls-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .controls-row select { width: auto; min-width: 120px; padding: 5px 8px; font-size: 12.5px; }
+
+    .triage-strip {
+      padding: 10px 18px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 12px;
+    }
+    .triage-kv strong { color: var(--text); font-weight: 600; margin-right: 4px; }
+    .triage-kv span { color: var(--text-muted); }
+    .escalation-banner {
+      padding: 9px 18px;
+      background: var(--urgent-soft);
+      color: var(--urgent);
+      border-bottom: 1px solid #f5cfcd;
+      font-size: 12.5px;
+      font-weight: 550;
+    }
+
+    .messages-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #f9fbfa;
+    }
+    .msg {
+      max-width: 78%;
+      padding: 9px 12px;
+      border-radius: 12px;
+      box-shadow: var(--shadow-sm);
+      font-size: 13.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg-inbound {
+      align-self: flex-start;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .msg-outbound-bot {
+      align-self: flex-end;
+      background: var(--outbound-bot);
+      border: 1px solid #cfe3da;
+      border-bottom-right-radius: 4px;
+    }
+    .msg-outbound-agent {
+      align-self: flex-end;
+      background: var(--outbound-agent);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg-meta {
+      font-size: 11px;
+      color: var(--text-light);
+      margin-top: 4px;
+    }
+    .msg-outbound-agent .msg-meta { color: rgba(255, 255, 255, 0.8); }
+
+    .events-bar {
+      padding: 8px 18px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-subtle);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      max-height: 92px;
+      overflow-y: auto;
+    }
+    .event-item { padding: 2px 0; }
+
+    .composer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .composer textarea { resize: vertical; min-height: 54px; max-height: 140px; }
+    .composer-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .hint { font-size: 11.5px; color: var(--text-light); }
+
+    /* Simulator Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(18, 28, 22, 0.42);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 540px;
+      background: var(--surface);
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-header h2 { margin: 0; font-size: 15.5px; font-weight: 650; }
+    .modal-body {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .preset-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .preset-chip {
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+    .preset-chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+    .modal-footer {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    @media (max-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .workspace { grid-template-columns: 1fr; }
+      .ticket-list { max-height: 300px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">W</div>
+        <div>
+          <h1>WhatsApp Triage Console</h1>
+          <p>Automated classification, routing, escalation &amp; agent handoff</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="status-chip" id="engineChip"><span class="dot"></span>Engine: loading…</span>
+        <span class="status-chip" id="waModeChip"><span class="dot warn"></span>WhatsApp: loading…</span>
+        <button id="refreshBtn" type="button">Refresh</button>
+        <button id="openSimBtn" class="btn-primary" type="button">+ Simulate Message</button>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="Triage metrics">
+      <div class="kpi">
+        <div class="kpi-label">Total Tickets</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Escalated</div>
+        <div class="kpi-value urgent" id="kpiEscalated">0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Auto-Resolved</div>
+        <div class="kpi-value accent"><span id="kpiAutoResolved">0</span><span class="kpi-sub" id="kpiAutoRate">0%</span></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Urgent Priority</div>
+        <div class="kpi-value urgent" id="kpiUrgent">0</div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="panel" aria-label="Ticket queue">
+        <div class="filters">
+          <input id="searchInput" type="search" placeholder="Search customer, phone, order ID…" aria-label="Search tickets" />
+          <div class="filter-row">
+            <select id="statusFilter" aria-label="Filter by status">
+              <option value="">All statuses</option>
+              <option value="escalated">Escalated</option>
+              <option value="open">Open</option>
+              <option value="auto_resolved">Auto-resolved</option>
+              <option value="resolved">Resolved</option>
+            </select>
+            <select id="priorityFilter" aria-label="Filter by priority">
+              <option value="">All priorities</option>
+              <option value="urgent">Urgent</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+        </div>
+        <div class="ticket-list" id="ticketList"></div>
+      </section>
+
+      <section class="panel" aria-label="Ticket conversation detail" id="detailPanel">
+        <div class="detail-empty">
+          <strong>No ticket selected</strong>
+          <span>Select a conversation from the left queue or simulate an incoming WhatsApp message to see live triage.</span>
+          <button type="button" class="btn-subtle" id="emptySimBtn">Simulate sample WhatsApp message</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Simulator Modal -->
+  <div class="modal-backdrop" id="simModal" role="dialog" aria-modal="true" aria-labelledby="simTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="simTitle">Simulate Incoming WhatsApp Message</h2>
+        <button type="button" id="closeSimBtn" aria-label="Close simulator">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label>Quick test scenarios</label>
+          <div class="preset-chips" id="presetChips"></div>
+        </div>
+        <div class="field-grid">
+          <div class="field">
+            <label for="simName">Customer Name</label>
+            <input id="simName" type="text" value="Aarav Mehta" />
+          </div>
+          <div class="field">
+            <label for="simPhone">WhatsApp ID (Phone)</label>
+            <input id="simPhone" type="text" value="919876543210" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="simText">Message Body</label>
+          <textarea id="simText" rows="4" placeholder="Type a customer support message…"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="cancelSimBtn">Cancel</button>
+        <button type="button" class="btn-primary" id="sendSimBtn">Send &amp; Triage</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const PRESETS = [
+      {
+        label: "Account hacked (Urgent)",
+        name: "Priya Nair",
+        phone: "919820011223",
+        text: "URGENT! Someone hacked my account and there is an unauthorized charge of ₹4,999. Please lock it immediately!"
+      },
+      {
+        label: "Double charge (Billing)",
+        name: "Rohan Sharma",
+        phone: "919811122334",
+        text: "Hi, I was charged twice for order #ORD-48291 on my credit card ($89.00). Can you check this billing issue?"
+      },
+      {
+        label: "Delayed order (Logistics)",
+        name: "Ananya Verma",
+        phone: "919900112299",
+        text: "Where is my order #ORD-77410? It was supposed to arrive 3 days ago and delivery is still delayed."
+      },
+      {
+        label: "Support hours (Auto-resolve)",
+        name: "Kabir Singh",
+        phone: "919700554433",
+        text: "Hey, what are your customer support hours today?"
+      },
+      {
+        label: "Password reset (Auto-resolve)",
+        name: "Neha Kulkarni",
+        phone: "919845667788",
+        text: "I forgot password and need help resetting it."
+      },
+      {
+        label: "Enterprise demo (Sales)",
+        name: "Vikram Rao",
+        phone: "919880112233",
+        text: "We want pricing and a demo for our enterprise team of 120 agents."
+      }
+    ];
+
+    const state = {
+      tickets: [],
+      selectedId: null,
+      selectedTicket: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function escapeHtml(str) {
+      return String(str ?? "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[c]);
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function humanize(val) {
+      return String(val || "").replace(/_/g, " ");
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...opts,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || `HTTP ${res.status}`);
+      }
+      return res.json();
+    }
+
+    async function loadHealth() {
+      const data = await api("/api/health");
+      $("engineChip").innerHTML = `<span class="dot"></span>Engine: ${escapeHtml(data.active_triage_provider)}`;
+      const waDot = data.whatsapp_mode === "live" ? "dot" : "dot warn";
+      $("waModeChip").innerHTML = `<span class="${waDot}"></span>WhatsApp: ${escapeHtml(data.whatsapp_mode.replace("_", " "))}`;
+    }
+
+    async function loadStats() {
+      const s = await api("/api/stats");
+      $("kpiTotal").textContent = s.total_tickets;
+      $("kpiEscalated").textContent = s.escalated_tickets;
+      $("kpiAutoResolved").textContent = s.auto_resolved_tickets;
+      $("kpiAutoRate").textContent = `${s.auto_resolution_rate}%`;
+      $("kpiUrgent").textContent = s.urgent_tickets;
+    }
+
+    async function loadTickets() {
+      const params = new URLSearchParams();
+      if ($("statusFilter").value) params.set("status", $("statusFilter").value);
+      if ($("priorityFilter").value) params.set("priority", $("priorityFilter").value);
+      if ($("searchInput").value.trim()) params.set("search", $("searchInput").value.trim());
+
+      const data = await api(`/api/tickets?${params.toString()}`);
+      state.tickets = data.tickets;
+      renderTicketList();
+
+      if (state.selectedId) {
+        const stillExists = state.tickets.some((t) => t.id === state.selectedId);
+        if (stillExists) {
+          await selectTicket(state.selectedId, false);
+        }
+      } else if (state.tickets.length > 0 && !state.selectedTicket) {
+        await selectTicket(state.tickets[0].id, false);
+      }
+    }
+
+    function renderTicketList() {
+      const el = $("ticketList");
+      if (!state.tickets.length) {
+        el.innerHTML = `<div style="padding:28px 18px;text-align:center;color:var(--text-muted);font-size:13px;">No tickets match the current filter. Try simulating an incoming WhatsApp message.</div>`;
+        return;
+      }
+
+      el.innerHTML = state.tickets.map((t) => {
+        const active = t.id === state.selectedId ? "active" : "";
+        return `
+          <div class="ticket-item ${active}" data-id="${t.id}">
+            <div class="ticket-top">
+              <span class="ticket-sender">${escapeHtml(t.sender_name)}</span>
+              <span class="ticket-time">${fmtTime(t.updated_at)}</span>
+            </div>
+            <div class="ticket-preview">${escapeHtml(t.last_message_preview || t.summary)}</div>
+            <div class="badge-row">
+              <span class="badge prio-${escapeHtml(t.priority)}">${escapeHtml(t.priority)}</span>
+              <span class="badge status-${escapeHtml(t.status)}">${escapeHtml(humanize(t.status))}</span>
+              <span class="badge queue-tag">${escapeHtml(t.assigned_queue)}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      el.querySelectorAll(".ticket-item").forEach((node) => {
+        node.addEventListener("click", () => selectTicket(Number(node.dataset.id), true));
+      });
+    }
+
+    async function selectTicket(id, rerenderList = true) {
+      state.selectedId = id;
+      state.selectedTicket = await api(`/api/tickets/${id}`);
+      if (rerenderList) renderTicketList();
+      renderDetail(state.selectedTicket);
+    }
+
+    function renderDetail(t) {
+      const entities = Object.entries(t.extracted_entities || {})
+        .map(([k, v]) => `<span class="badge queue-tag">${escapeHtml(k)}: ${escapeHtml(v)}</span>`)
+        .join(" ");
+
+      const escalationBanner = t.status === "escalated" && t.escalation_reason
+        ? `<div class="escalation-banner">Escalated: ${escapeHtml(t.escalation_reason)} (SLA target: ${t.sla_minutes} min)</div>`
+        : "";
+
+      const messagesHtml = (t.messages || []).map((m) => {
+        const isBot = m.direction === "outbound" && m.metadata && m.metadata.auto_reply;
+        const cls = m.direction === "inbound"
+          ? "msg-inbound"
+          : (isBot ? "msg-outbound-bot" : "msg-outbound-agent");
+        return `
+          <div class="msg ${cls}">
+            <div>${escapeHtml(m.body)}</div>
+            <div class="msg-meta">${escapeHtml(m.sender_label)} · ${fmtTime(m.created_at)}</div>
+          </div>
+        `;
+      }).join("");
+
+      const eventsHtml = (t.events || []).slice(0, 6).map((e) =>
+        `<div class="event-item"><strong>${escapeHtml(e.event_type)}</strong> · ${escapeHtml(e.detail)} (${fmtTime(e.created_at)})</div>`
+      ).join("");
+
+      $("detailPanel").innerHTML = `
+        <div class="detail-header">
+          <div>
+            <h2 class="detail-title">#${t.id} · ${escapeHtml(t.sender_name)}</h2>
+            <div class="detail-meta">WhatsApp: ${escapeHtml(t.sender_wa_id)} · Category: ${escapeHtml(humanize(t.category))} · Engine: ${escapeHtml(t.engine_used)}</div>
+          </div>
+          <div class="controls-row">
+            <select id="ctrlStatus" aria-label="Ticket status">
+              ${["open", "escalated", "auto_resolved", "resolved"].map((s) =>
+                `<option value="${s}" ${t.status === s ? "selected" : ""}>${humanize(s)}</option>`
+              ).join("")}
+            </select>
+            <select id="ctrlPriority" aria-label="Ticket priority">
+              ${["urgent", "high", "medium", "low"].map((p) =>
+                `<option value="${p}" ${t.priority === p ? "selected" : ""}>${p}</option>`
+              ).join("")}
+            </select>
+            <select id="ctrlQueue" aria-label="Assigned queue">
+              ${["trust-and-safety", "billing", "billing-returns", "logistics", "tech-support", "sales", "general-support"].map((q) =>
+                `<option value="${q}" ${t.assigned_queue === q ? "selected" : ""}>${q}</option>`
+              ).join("")}
+            </select>
+          </div>
+        </div>
+        ${escalationBanner}
+        <div class="triage-strip">
+          <div class="triage-kv"><strong>Sentiment:</strong><span>${escapeHtml(t.sentiment)}</span></div>
+          <div class="triage-kv"><strong>Confidence:</strong><span>${Math.round((t.confidence || 0) * 100)}%</span></div>
+          <div class="triage-kv"><strong>SLA:</strong><span>${t.sla_minutes} min</span></div>
+          <div class="triage-kv"><strong>Summary:</strong><span>${escapeHtml(t.summary)}</span></div>
+          ${entities ? `<div class="triage-kv"><strong>Entities:</strong>${entities}</div>` : ""}
+        </div>
+        <div class="messages-area" id="messagesArea">${messagesHtml}</div>
+        <div class="events-bar">${eventsHtml || "No audit events yet."}</div>
+        <div class="composer">
+          <textarea id="replyInput" placeholder="Write a WhatsApp reply as a human support agent…"></textarea>
+          <div class="composer-footer">
+            <span class="hint">Replies are delivered via Meta Cloud API when live, or logged in dry-run mode.</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" id="sendReplyBtn">Send Reply</button>
+              <button type="button" class="btn-primary" id="sendResolveBtn">Send &amp; Resolve</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const area = $("messagesArea");
+      area.scrollTop = area.scrollHeight;
+
+      const patchTicket = async (payload) => {
+        await api(`/api/tickets/${t.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        await refreshAll();
+      };
+      $("ctrlStatus").addEventListener("change", (e) => patchTicket({ status: e.target.value }));
+      $("ctrlPriority").addEventListener("change", (e) => patchTicket({ priority: e.target.value }));
+      $("ctrlQueue").addEventListener("change", (e) => patchTicket({ assigned_queue: e.target.value }));
+
+      const sendReply = async (resolve) => {
+        const text = $("replyInput").value.trim();
+        if (!text) return;
+        $("sendReplyBtn").disabled = true;
+        $("sendResolveBtn").disabled = true;
+        try {
+          await api(`/api/tickets/${t.id}/reply`, {
+            method: "POST",
+            body: JSON.stringify({ text, resolve_ticket: resolve }),
+          });
+          await refreshAll();
+        } finally {
+          $("sendReplyBtn").disabled = false;
+          $("sendResolveBtn").disabled = false;
+        }
+      };
+      $("sendReplyBtn").addEventListener("click", () => sendReply(false));
+      $("sendResolveBtn").addEventListener("click", () => sendReply(true));
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadStats(), loadTickets()]);
+    }
+
+    // Simulator wiring
+    const openModal = () => $("simModal").classList.add("open");
+    const closeModal = () => $("simModal").classList.remove("open");
+
+    $("openSimBtn").addEventListener("click", openModal);
+    $("emptySimBtn").addEventListener("click", openModal);
+    $("closeSimBtn").addEventListener("click", closeModal);
+    $("cancelSimBtn").addEventListener("click", closeModal);
+    $("simModal").addEventListener("click", (e) => { if (e.target === $("simModal")) closeModal(); });
+
+    $("presetChips").innerHTML = PRESETS.map((p, i) =>
+      `<button type="button" class="preset-chip" data-idx="${i}">${escapeHtml(p.label)}</button>`
+    ).join("");
+    $("presetChips").querySelectorAll(".preset-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = PRESETS[Number(btn.dataset.idx)];
+        $("simName").value = p.name;
+        $("simPhone").value = p.phone;
+        $("simText").value = p.text;
+      });
+    });
+
+    $("sendSimBtn").addEventListener("click", async () => {
+      const text = $("simText").value.trim();
+      if (!text) return;
+      $("sendSimBtn").disabled = true;
+      try {
+        const result = await api("/api/simulate", {
+          method: "POST",
+          body: JSON.stringify({
+            sender_name: $("simName").value.trim() || "Customer",
+            sender_wa_id: $("simPhone").value.trim() || "919876543210",
+            text,
+          }),
+        });
+        $("simText").value = "";
+        closeModal();
+        state.selectedId = result.ticket_id;
+        await refreshAll();
+        await selectTicket(result.ticket_id, true);
+      } finally {
+        $("sendSimBtn").disabled = false;
+      }
+    });
+
+    $("refreshBtn").addEventListener("click", refreshAll);
+    $("statusFilter").addEventListener("change", loadTickets);
+    $("priorityFilter").addEventListener("change", loadTickets);
+    let searchTimer;
+    $("searchInput").addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(loadTickets, 200);
+    });
+
+    // Initial load
+    (async () => {
+      await loadHealth();
+      await refreshAll();
+    })();
+  </script>
+</body>
+</html>
