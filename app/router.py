@@ -5,45 +5,35 @@ from typing import Any
 
 import httpx
 
+from app.business_config import BusinessTriageConfig, load_business_config
 from app.config import Settings
-from app.models import Category, Priority, RoutingDecision, Sentiment, TicketStatus, TriageResult
+from app.models import Priority, RoutingDecision, Sentiment, TicketStatus, TriageResult
 
 logger = logging.getLogger(__name__)
 
-QUEUE_MAP: dict[Category, str] = {
-    Category.ACCOUNT_SECURITY: "trust-and-safety",
-    Category.BILLING: "billing",
-    Category.REFUND_RETURN: "billing-returns",
-    Category.ORDER_STATUS: "logistics",
-    Category.TECHNICAL: "tech-support",
-    Category.SALES_INQUIRY: "sales",
-    Category.GENERAL: "general-support",
-}
 
-SLA_MINUTES_MAP: dict[Priority, int] = {
-    Priority.URGENT: 15,
-    Priority.HIGH: 60,
-    Priority.MEDIUM: 240,
-    Priority.LOW: 720,
-}
-
-
-def compute_routing_decision(triage: TriageResult, settings: Settings) -> RoutingDecision:
-    """Apply deterministic business policy to convert a TriageResult into a RoutingDecision."""
-    queue = QUEUE_MAP.get(triage.category, "general-support")
-    sla_minutes = SLA_MINUTES_MAP.get(triage.priority, 240)
+def compute_routing_decision(
+    triage: TriageResult,
+    settings: Settings,
+    business_config: BusinessTriageConfig | None = None,
+) -> RoutingDecision:
+    """Apply YAML business policy to convert a TriageResult into a RoutingDecision."""
+    bcfg = business_config or load_business_config(settings.triage_config_path)
+    queue = bcfg.queue_for_category(triage.category)
+    sla_minutes = bcfg.sla_for_priority(triage.priority.value)
+    cat_cfg = bcfg.categories.get(triage.category)
 
     should_escalate = (
         triage.needs_human
-        or triage.category == Category.ACCOUNT_SECURITY
-        or triage.priority == Priority.URGENT
-        or triage.sentiment == Sentiment.ANGRY
+        or bool(cat_cfg and cat_cfg.auto_escalate)
+        or (triage.priority == Priority.URGENT and bcfg.escalation.escalate_on_urgent_priority)
+        or (triage.sentiment == Sentiment.ANGRY and bcfg.escalation.escalate_on_angry_sentiment)
     )
 
     escalation_reason = triage.escalation_reason
     if should_escalate and not escalation_reason:
-        if triage.category == Category.ACCOUNT_SECURITY:
-            escalation_reason = "Security-sensitive issue requires immediate human review"
+        if cat_cfg and cat_cfg.auto_escalate:
+            escalation_reason = f"{cat_cfg.label} requires human review"
         elif triage.priority == Priority.URGENT:
             escalation_reason = "Urgent priority SLA breach risk"
         elif triage.sentiment == Sentiment.ANGRY:
@@ -96,7 +86,7 @@ class EscalationDispatcher:
             "sender_wa_id": ticket["sender_wa_id"],
             "queue": routing.queue,
             "priority": triage.priority.value,
-            "category": triage.category.value,
+            "category": triage.category,
             "sentiment": triage.sentiment.value,
             "sla_minutes": routing.sla_minutes,
             "reason": routing.escalation_reason,
@@ -104,8 +94,8 @@ class EscalationDispatcher:
             "entities": triage.extracted_entities,
             # Friendly text field so Slack incoming webhooks work directly too
             "text": (
-                f"🚨 *Escalated WhatsApp Ticket #{ticket['id']}* "
-                f"({triage.priority.value.upper()} • `{routing.queue}`)\n"
+                f"Escalated WhatsApp Ticket #{ticket['id']} "
+                f"({triage.priority.value.upper()} - `{routing.queue}`)\n"
                 f"*Customer:* {ticket['sender_name']} (`{ticket['sender_wa_id']}`)\n"
                 f"*Reason:* {routing.escalation_reason}\n"
                 f"*Summary:* {triage.summary}"

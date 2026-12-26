@@ -666,6 +666,7 @@
       tickets: [],
       selectedId: null,
       selectedTicket: null,
+      queues: ["trust-and-safety", "billing", "billing-returns", "logistics", "tech-support", "sales", "general-support"],
     };
 
     const $ = (id) => document.getElementById(id);
@@ -703,6 +704,16 @@
       $("engineChip").innerHTML = `<span class="dot"></span>Engine: ${escapeHtml(data.active_triage_provider)}`;
       const waDot = data.whatsapp_mode === "live" ? "dot" : "dot warn";
       $("waModeChip").innerHTML = `<span class="${waDot}"></span>WhatsApp: ${escapeHtml(data.whatsapp_mode.replace("_", " "))}`;
+    }
+
+    async function loadConfig() {
+      const cfg = await api("/api/config");
+      if (Array.isArray(cfg.queues) && cfg.queues.length) {
+        state.queues = cfg.queues;
+      }
+      if (cfg.business && cfg.business.name) {
+        document.title = `${cfg.business.name} — WhatsApp Triage Console`;
+      }
     }
 
     async function loadStats() {
@@ -815,8 +826,8 @@
               ).join("")}
             </select>
             <select id="ctrlQueue" aria-label="Assigned queue">
-              ${["trust-and-safety", "billing", "billing-returns", "logistics", "tech-support", "sales", "general-support"].map((q) =>
-                `<option value="${q}" ${t.assigned_queue === q ? "selected" : ""}>${q}</option>`
+              ${(state.queues.includes(t.assigned_queue) ? state.queues : [...state.queues, t.assigned_queue]).map((q) =>
+                `<option value="${escapeHtml(q)}" ${t.assigned_queue === q ? "selected" : ""}>${escapeHtml(q)}</option>`
               ).join("")}
             </select>
           </div>
@@ -934,7 +945,7 @@
 
     // Initial load
     (async () => {
-      await loadHealth();
+      await Promise.all([loadHealth(), loadConfig()]);
       await refreshAll();
     })();
   </script>

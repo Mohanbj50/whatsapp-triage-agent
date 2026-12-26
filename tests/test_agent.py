@@ -257,3 +257,121 @@ def test_patch_ticket_and_404(tmp_path: Path) -> None:
     assert patched.status_code == 200
     assert patched.json()["priority"] == "high"
     assert patched.json()["assigned_queue"] == "sales"
+
+
+def test_dashboard_and_api_auth_protection(tmp_path: Path) -> None:
+    settings = Settings(
+        database_path=str(tmp_path / "auth_triage.db"),
+        whatsapp_verify_token="verify-123",
+        whatsapp_app_secret="test-secret",
+        dashboard_username="ops",
+        dashboard_password="secret-password",
+        admin_api_key="adm-key-xyz",
+        triage_provider="rules",
+    )
+    client = TestClient(create_app(settings))
+
+    # Public endpoints stay accessible without dashboard auth
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["auth_enabled"] is True
+
+    verify = client.get(
+        "/webhook",
+        params={"hub.mode": "subscribe", "hub.verify_token": "verify-123", "hub.challenge": "ok"},
+    )
+    assert verify.status_code == 200
+
+    # Protected routes return 401 without credentials
+    dash_unauth = client.get("/")
+    assert dash_unauth.status_code == 401
+    assert "Basic" in dash_unauth.headers.get("www-authenticate", "")
+    assert client.get("/api/tickets").status_code == 401
+    assert client.get("/api/config").status_code == 401
+    assert client.post("/api/simulate", json={"text": "hi"}).status_code == 401
+
+    # HTTP Basic Auth works
+    assert client.get("/", auth=("ops", "secret-password")).status_code == 200
+    assert client.get("/api/tickets", auth=("ops", "secret-password")).status_code == 200
+    assert client.get("/api/tickets", auth=("ops", "wrong")).status_code == 401
+
+    # X-API-Key and Bearer token both work
+    assert client.get("/api/config", headers={"X-API-Key": "adm-key-xyz"}).status_code == 200
+    assert (
+        client.get("/api/stats", headers={"Authorization": "Bearer adm-key-xyz"}).status_code == 200
+    )
+    assert client.get("/api/stats", headers={"X-API-Key": "wrong-key"}).status_code == 401
+
+
+def test_custom_yaml_triage_rules_and_prompt(tmp_path: Path) -> None:
+    custom_yaml = tmp_path / "custom_rules.yaml"
+    custom_yaml.write_text(
+        """
+business:
+  name: "Acme India"
+  industry: "B2B SaaS"
+  tone: "crisp and friendly"
+  support_hours: "Mon-Fri 10 AM - 7 PM IST"
+  extra_instructions: "Always mention invoice numbers when present."
+default_category: "general"
+default_queue: "general-support"
+sla_minutes:
+  urgent: 10
+  high: 30
+  medium: 120
+  low: 480
+categories:
+  gst_invoice:
+    label: "GST Invoice"
+    queue: "finance-india"
+    description: "Requests for GST tax invoices or GSTIN updates."
+    default_priority: "high"
+    auto_escalate: true
+    auto_resolve: false
+    keywords: ["gst", "gstin", "tax invoice"]
+    reply_template: "Hi {sender_name}, our Finance team is preparing your GST invoice."
+  general:
+    label: "General"
+    queue: "general-support"
+    description: "Other queries"
+    default_priority: "low"
+""",
+        encoding="utf-8",
+    )
+    settings = Settings(
+        database_path=str(tmp_path / "custom_triage.db"),
+        triage_config_path=str(custom_yaml),
+        triage_provider="rules",
+    )
+    app = create_app(settings)
+    client = TestClient(app)
+
+    # Dynamic prompt includes custom business and category
+    prompt = app.state.business_config.build_system_prompt()
+    assert "Acme India" in prompt
+    assert "gst_invoice" in prompt
+    assert "finance-india" in prompt
+
+    # /api/config exposes custom queue & business profile
+    cfg = client.get("/api/config").json()
+    assert cfg["business"]["name"] == "Acme India"
+    assert "finance-india" in cfg["queues"]
+    assert "gst_invoice" in cfg["categories"]
+
+    # Rule-based classifier routes custom category cleanly with custom SLA
+    res = client.post(
+        "/api/simulate",
+        json={
+            "sender_name": "Meera Joshi",
+            "sender_wa_id": "919822334455",
+            "text": "Please send a GST tax invoice for INV-99210",
+        },
+    ).json()
+    assert res["triage"]["category"] == "gst_invoice"
+    assert res["triage"]["priority"] == "high"
+    assert res["routing"]["queue"] == "finance-india"
+    assert res["routing"]["sla_minutes"] == 30
+    assert res["routing"]["status"] == "escalated"
+    assert "Meera Joshi" in res["routing"]["reply_text"]
+    assert res["triage"]["extracted_entities"]["order_id"] == "INV-99210"
+

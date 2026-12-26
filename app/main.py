@@ -5,10 +5,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.business_config import BusinessTriageConfig, load_business_config
 from app.config import Settings
 from app.database import TriageDatabase
 from app.models import (
@@ -19,6 +20,7 @@ from app.models import (
     TicketUpdateRequest,
 )
 from app.router import EscalationDispatcher, compute_routing_decision
+from app.security import require_dashboard_auth
 from app.triage import TriageEngine
 from app.whatsapp import WhatsAppClient, parse_meta_webhook, verify_webhook_signature
 
@@ -31,15 +33,20 @@ logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    business_config: BusinessTriageConfig | None = None,
+) -> FastAPI:
     cfg = settings or Settings.from_env()
+    bcfg = business_config or load_business_config(cfg.triage_config_path)
     db = TriageDatabase(cfg.database_path)
-    triage_engine = TriageEngine(cfg)
+    triage_engine = TriageEngine(cfg, business_config=bcfg)
     whatsapp_client = WhatsAppClient(cfg)
     escalation_dispatcher = EscalationDispatcher(cfg)
 
-    app = FastAPI(title=cfg.app_name, version="1.0.0")
+    app = FastAPI(title=cfg.app_name, version="1.1.0")
     app.state.settings = cfg
+    app.state.business_config = bcfg
     app.state.db = db
     app.state.triage_engine = triage_engine
     app.state.whatsapp_client = whatsapp_client
@@ -62,7 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sender_name=incoming.sender_name,
             history=history,
         )
-        routing = compute_routing_decision(triage_result, cfg)
+        routing = compute_routing_decision(triage_result, cfg, business_config=bcfg)
 
         ticket = db.upsert_ticket_from_triage(
             incoming=incoming,
@@ -115,26 +122,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "escalation": escalation_result,
         }
 
-    # --- Dashboard ---
-    @app.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
-
-    # --- Health & Config Status ---
+    # --- Public Health Check (for Render / Docker / Uptime monitors) ---
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "app_name": cfg.app_name,
+            "business_name": bcfg.business.name,
             "active_triage_provider": cfg.active_triage_provider,
             "whatsapp_mode": (
                 "live" if (cfg.whatsapp_configured and cfg.send_whatsapp_replies) else "dry_run"
             ),
             "escalation_webhook_configured": bool(cfg.escalation_webhook_url),
             "auto_reply_enabled": cfg.auto_reply_enabled,
+            "auth_enabled": cfg.auth_enabled,
         }
 
-    # --- Meta WhatsApp Cloud API Webhook ---
+    # --- Public Meta WhatsApp Cloud API Webhook (verified by token / HMAC) ---
     @app.get("/webhook")
     async def verify_webhook(
         hub_mode: str | None = Query(default=None, alias="hub.mode"),
@@ -160,8 +164,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             results.append(await process_incoming_message(msg))
         return {"received": len(incoming_messages), "results": results}
 
-    # --- Simulator API (test without Meta credentials) ---
-    @app.post("/api/simulate")
+    # --- Protected Dashboard & Admin APIs ---
+    auth = [Depends(require_dashboard_auth)]
+
+    @app.get("/", include_in_schema=False, dependencies=auth)
+    async def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/api/config", dependencies=auth)
+    async def get_triage_config() -> dict[str, Any]:
+        return {
+            "business": bcfg.business.model_dump(),
+            "default_category": bcfg.default_category,
+            "default_queue": bcfg.default_queue,
+            "sla_minutes": bcfg.sla_minutes,
+            "queues": bcfg.all_queues(),
+            "categories": {
+                cid: {"label": c.label, "queue": c.queue, "default_priority": c.default_priority}
+                for cid, c in bcfg.categories.items()
+            },
+            "auth_enabled": cfg.auth_enabled,
+        }
+
+    @app.post("/api/simulate", dependencies=auth)
     async def simulate_message(req: SimulateMessageRequest) -> dict[str, Any]:
         incoming = IncomingMessage(
             message_id=f"sim_{uuid.uuid4().hex}",
@@ -172,12 +197,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return await process_incoming_message(incoming)
 
-    # --- Ticket Management API ---
-    @app.get("/api/stats")
+    @app.get("/api/stats", dependencies=auth)
     async def get_stats() -> dict[str, Any]:
         return db.get_stats()
 
-    @app.get("/api/tickets")
+    @app.get("/api/tickets", dependencies=auth)
     async def list_tickets(
         status: str | None = None,
         priority: str | None = None,
@@ -196,27 +220,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return {"tickets": items, "count": len(items)}
 
-    @app.get("/api/tickets/{ticket_id}")
+    @app.get("/api/tickets/{ticket_id}", dependencies=auth)
     async def get_ticket(ticket_id: int) -> dict[str, Any]:
         ticket = db.get_ticket(ticket_id)
         if not ticket:
             raise HTTPException(status_code=404, detail="Ticket not found")
         return ticket
 
-    @app.patch("/api/tickets/{ticket_id}")
+    @app.patch("/api/tickets/{ticket_id}", dependencies=auth)
     async def update_ticket(ticket_id: int, req: TicketUpdateRequest) -> dict[str, Any]:
         updates = {
             "status": req.status.value if req.status else None,
             "priority": req.priority.value if req.priority else None,
             "assigned_queue": req.assigned_queue,
-            "category": req.category.value if req.category else None,
+            "category": req.category.strip().lower() if req.category else None,
         }
         updated = db.update_ticket(ticket_id, updates)
         if not updated:
             raise HTTPException(status_code=404, detail="Ticket not found")
         return db.get_ticket(ticket_id)  # type: ignore[return-value]
 
-    @app.post("/api/tickets/{ticket_id}/reply")
+    @app.post("/api/tickets/{ticket_id}/reply", dependencies=auth)
     async def reply_to_ticket(ticket_id: int, req: ReplyRequest) -> dict[str, Any]:
         ticket = db.get_ticket(ticket_id)
         if not ticket:

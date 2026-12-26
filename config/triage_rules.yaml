@@ -1,0 +1,175 @@
+# Customize your company profile, triage categories, queues, SLAs, and AI prompt here.
+# Changes take effect after restarting the server — no Python edits required.
+
+business:
+  name: "Your Company Support"
+  industry: "E-commerce / SaaS"
+  tone: "warm, concise, empathetic, plain text (no markdown headers)"
+  support_hours: "Monday-Saturday, 9:00 AM to 8:00 PM IST (automated triage is live 24/7)"
+  extra_instructions: |
+    - Always stay under 3 sentences in WhatsApp replies.
+    - Never promise refunds, replacements, or account unlocks without human verification.
+    - If an order ID, invoice number, or email is present, reference it clearly.
+    - Reply in the same language the customer used when possible (English, Hindi, Hinglish, etc.).
+
+default_category: "general"
+default_queue: "general-support"
+
+sla_minutes:
+  urgent: 15
+  high: 60
+  medium: 240
+  low: 720
+
+escalation:
+  escalate_on_angry_sentiment: true
+  escalate_on_urgent_priority: true
+  human_request_phrases:
+    - "human"
+    - "real agent"
+    - "live agent"
+    - "speak to someone"
+    - "talk to someone"
+    - "manager"
+    - "supervisor"
+    - "representative"
+
+# Add, remove, or edit categories freely. Each key becomes the ticket category ID.
+# Example custom category you could add:
+#   gst_invoice:
+#     label: "GST Invoice"
+#     queue: "finance-india"
+#     description: "Requests for GST-compliant tax invoices or GSTIN updates."
+#     default_priority: "low"
+#     auto_escalate: false
+#     auto_resolve: false
+#     keywords: ["gst", "gstin", "tax invoice", "hsn"]
+categories:
+  account_security:
+    label: "Account Security"
+    queue: "trust-and-safety"
+    description: "Hacked accounts, fraud, unauthorized charges, OTP theft, phishing, or suspicious login."
+    default_priority: "urgent"
+    auto_escalate: true
+    auto_resolve: false
+    keywords:
+      - "hacked"
+      - "unauthorized"
+      - "fraud"
+      - "compromised"
+      - "scam"
+      - "stolen card"
+      - "account takeover"
+      - "someone else logged"
+      - "otp"
+
+  refund_return:
+    label: "Refund & Return"
+    queue: "billing-returns"
+    description: "Refund requests, returns, order cancellations, or damaged items received."
+    default_priority: "medium"
+    auto_escalate: true
+    auto_resolve: false
+    keywords:
+      - "refund"
+      - "return"
+      - "money back"
+      - "cancel order"
+      - "cancellation"
+      - "damaged item"
+
+  billing:
+    label: "Billing & Payments"
+    queue: "billing"
+    description: "Double charges, failed payments, UPI/card deductions, invoices, subscriptions, receipts."
+    default_priority: "medium"
+    auto_escalate: false
+    auto_resolve: false
+    keywords:
+      - "charged twice"
+      - "double charge"
+      - "invoice"
+      - "billing"
+      - "payment failed"
+      - "credit card"
+      - "upi"
+      - "subscription"
+      - "receipt"
+      - "overcharged"
+      - "deducted"
+
+  order_status:
+    label: "Order Status"
+    queue: "logistics"
+    description: "Order tracking, delayed deliveries, shipping updates, courier issues, missing packages."
+    default_priority: "medium"
+    auto_escalate: false
+    auto_resolve: false
+    keywords:
+      - "where is my order"
+      - "track"
+      - "tracking"
+      - "delivery"
+      - "shipping"
+      - "shipment"
+      - "delayed"
+      - "package"
+      - "courier"
+      - "ord-"
+      - "order status"
+
+  technical:
+    label: "Technical Support"
+    queue: "tech-support"
+    description: "App crashes, login bugs, password resets, 500/404 errors, API outages."
+    default_priority: "medium"
+    auto_escalate: false
+    auto_resolve: false
+    keywords:
+      - "error"
+      - "bug"
+      - "crash"
+      - "not loading"
+      - "500"
+      - "404"
+      - "api"
+      - "outage"
+      - "down"
+      - "login"
+      - "sign in"
+      - "broken"
+      - "doesn't work"
+      - "can't access"
+
+  sales_inquiry:
+    label: "Sales Inquiry"
+    queue: "sales"
+    description: "Pricing questions, bulk/enterprise quotes, demos, plan upgrades."
+    default_priority: "medium"
+    auto_escalate: false
+    auto_resolve: false
+    keywords:
+      - "pricing"
+      - "price"
+      - "quote"
+      - "enterprise"
+      - "demo"
+      - "bulk"
+      - "plan"
+      - "upgrade"
+      - "buy"
+
+  general:
+    label: "General Support"
+    queue: "general-support"
+    description: "Business hours, general contact details, and other routine questions."
+    default_priority: "low"
+    auto_escalate: false
+    auto_resolve: false
+    keywords:
+      - "hours"
+      - "open today"
+      - "timing"
+      - "when are you open"
+      - "contact email"
+      - "support hours"

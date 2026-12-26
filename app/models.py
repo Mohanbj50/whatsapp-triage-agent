@@ -58,7 +58,7 @@ class IncomingMessage(BaseModel):
 
 
 class TriageResult(BaseModel):
-    category: Category = Category.GENERAL
+    category: str = Category.GENERAL.value
     priority: Priority = Priority.MEDIUM
     sentiment: Sentiment = Sentiment.NEUTRAL
     language: str = "en"
@@ -92,7 +92,7 @@ class TicketUpdateRequest(BaseModel):
     status: TicketStatus | None = None
     priority: Priority | None = None
     assigned_queue: str | None = None
-    category: Category | None = None
+    category: str | None = None
 
 
 class ReplyRequest(BaseModel):

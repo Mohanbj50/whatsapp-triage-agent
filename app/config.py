@@ -18,9 +18,15 @@ class Settings:
     app_env: str = "development"
     app_name: str = "WhatsApp Triage Agent"
     database_path: str = "data/triage.db"
+    triage_config_path: str = "config/triage_rules.yaml"
     auto_reply_enabled: bool = True
     auto_resolve_confidence_threshold: float = 0.80
     send_whatsapp_replies: bool = False
+
+    # Dashboard / Admin API Auth (disabled when both password and api_key are empty)
+    dashboard_username: str = "admin"
+    dashboard_password: str = ""
+    admin_api_key: str = ""
 
     # Meta WhatsApp Cloud API
     whatsapp_verify_token: str = "dev-verify-token"
@@ -40,6 +46,10 @@ class Settings:
     # Escalation webhook (Slack, n8n, Zendesk proxy, etc.)
     escalation_webhook_url: str = ""
     escalation_webhook_token: str = ""
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.dashboard_password or self.admin_api_key)
 
     @property
     def whatsapp_configured(self) -> bool:
@@ -67,11 +77,15 @@ class Settings:
             app_env=os.getenv("APP_ENV", "development"),
             app_name=os.getenv("APP_NAME", "WhatsApp Triage Agent"),
             database_path=os.getenv("DATABASE_PATH", "data/triage.db"),
+            triage_config_path=os.getenv("TRIAGE_CONFIG_PATH", "config/triage_rules.yaml"),
             auto_reply_enabled=_as_bool(os.getenv("AUTO_REPLY_ENABLED"), True),
             auto_resolve_confidence_threshold=float(
                 os.getenv("AUTO_RESOLVE_CONFIDENCE_THRESHOLD", "0.80")
             ),
             send_whatsapp_replies=_as_bool(os.getenv("SEND_WHATSAPP_REPLIES"), False),
+            dashboard_username=os.getenv("DASHBOARD_USERNAME", "admin"),
+            dashboard_password=os.getenv("DASHBOARD_PASSWORD", ""),
+            admin_api_key=os.getenv("ADMIN_API_KEY", ""),
             whatsapp_verify_token=os.getenv("WHATSAPP_VERIFY_TOKEN", "dev-verify-token"),
             whatsapp_app_secret=os.getenv("WHATSAPP_APP_SECRET", ""),
             whatsapp_access_token=os.getenv("WHATSAPP_ACCESS_TOKEN", ""),

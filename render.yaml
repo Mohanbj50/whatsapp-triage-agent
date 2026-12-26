@@ -1,0 +1,54 @@
+services:
+  - type: web
+    name: whatsapp-triage-agent
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: triage-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /app/data/triage.db
+      - key: TRIAGE_CONFIG_PATH
+        value: config/triage_rules.yaml
+      - key: AUTO_REPLY_ENABLED
+        value: "true"
+      - key: AUTO_RESOLVE_CONFIDENCE_THRESHOLD
+        value: "0.80"
+      - key: SEND_WHATSAPP_REPLIES
+        value: "false"
+      # Set credentials in Render dashboard after blueprint import
+      - key: DASHBOARD_USERNAME
+        value: admin
+      - key: DASHBOARD_PASSWORD
+        generateValue: true
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: WHATSAPP_VERIFY_TOKEN
+        generateValue: true
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_API_VERSION
+        value: v21.0
+      - key: TRIAGE_PROVIDER
+        value: auto
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: ESCALATION_WEBHOOK_URL
+        sync: false
+      - key: ESCALATION_WEBHOOK_TOKEN
+        sync: false

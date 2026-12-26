@@ -7,32 +7,11 @@ from typing import Any
 
 import httpx
 
+from app.business_config import BusinessTriageConfig, load_business_config
 from app.config import Settings
-from app.models import Category, Priority, Sentiment, TriageResult
+from app.models import Priority, Sentiment, TriageResult
 
 logger = logging.getLogger(__name__)
-
-TRIAGE_SYSTEM_PROMPT = """You are an expert WhatsApp customer support triage agent.
-Analyze the customer message (and any prior conversation context) and return ONLY a valid JSON object with these exact keys:
-{
-  "category": "account_security" | "billing" | "refund_return" | "order_status" | "technical" | "sales_inquiry" | "general",
-  "priority": "urgent" | "high" | "medium" | "low",
-  "sentiment": "positive" | "neutral" | "frustrated" | "angry",
-  "language": "two-letter ISO code like en, hi, es",
-  "confidence": 0.0 to 1.0,
-  "summary": "concise 1-sentence ticket summary for support agents",
-  "extracted_entities": { "order_id": "...", "amount": "...", "email": "..." },
-  "suggested_reply": "warm, concise WhatsApp-ready reply (under 3 sentences, plain text)",
-  "can_auto_resolve": true or false,
-  "needs_human": true or false,
-  "escalation_reason": "short reason if needs_human is true, else null"
-}
-
-Triage guidelines:
-- Mark account_security (hacked, fraud, unauthorized charge, OTP theft, phishing) as urgent and needs_human=true.
-- If the customer explicitly asks for a human/agent/manager, set needs_human=true.
-- Set can_auto_resolve=true only for routine FAQs (hours, tracking lookup guidance, password reset instructions, simple info requests) with high confidence.
-- Keep suggested_reply helpful, empathetic, and never promise refunds or account actions you cannot execute."""
 
 ORDER_ID_PATTERN = re.compile(r"\b(?:ORD|ORDER|INV|TXN)[-_#]?\d{3,12}\b|#\d{4,12}\b", re.IGNORECASE)
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -40,6 +19,16 @@ AMOUNT_PATTERN = re.compile(
     r"(?:\$|₹|€|£|USD|INR|EUR)\s?\d+(?:,\d{2,3})*(?:\.\d{1,2})?",
     re.IGNORECASE,
 )
+
+BUILTIN_CATEGORIES = {
+    "account_security",
+    "refund_return",
+    "billing",
+    "order_status",
+    "technical",
+    "sales_inquiry",
+    "general",
+}
 
 
 def _extract_entities(text: str) -> dict[str, Any]:
@@ -80,29 +69,71 @@ def _detect_sentiment(text: str) -> Sentiment:
     return Sentiment.NEUTRAL
 
 
-def _build_summary(text: str, category: Category, entities: dict[str, Any]) -> str:
+def _build_summary(text: str, category: str, entities: dict[str, Any]) -> str:
     clean = " ".join(text.strip().split())
     snippet = clean[:100] + ("..." if len(clean) > 100 else "")
     suffix = f" (Ref: {entities['order_id']})" if "order_id" in entities else ""
-    return f"[{category.value.replace('_', ' ').title()}] {snippet}{suffix}"
+    return f"[{category.replace('_', ' ').title()}] {snippet}{suffix}"
+
+
+def _safe_priority(value: str, fallback: Priority = Priority.MEDIUM) -> Priority:
+    try:
+        return Priority(value.strip().lower())
+    except ValueError:
+        return fallback
 
 
 class RuleBasedTriageEngine:
-    """Zero-dependency deterministic triage classifier for offline testing and LLM fallback."""
+    """Zero-dependency deterministic triage classifier driven by business YAML config."""
+
+    def __init__(self, business_config: BusinessTriageConfig | None = None) -> None:
+        self.business_config = business_config or load_business_config("config/triage_rules.yaml")
 
     def classify(self, text: str, sender_name: str = "Customer") -> TriageResult:
         lower = text.lower()
         entities = _extract_entities(text)
         sentiment = _detect_sentiment(text)
-        asks_human = any(
-            phrase in lower
-            for phrase in [
-                "human", "real agent", "live agent", "speak to someone",
-                "talk to someone", "manager", "supervisor", "representative",
-            ]
-        )
+        cfg = self.business_config
+        asks_human = any(phrase.lower() in lower for phrase in cfg.escalation.human_request_phrases)
 
-        # Priority-ordered intent matching
+        # 1. Match any user-defined custom categories from triage_rules.yaml first
+        for cat_id, cat_cfg in cfg.categories.items():
+            if cat_id in BUILTIN_CATEGORIES:
+                continue
+            if any(kw.lower() in lower for kw in cat_cfg.keywords):
+                priority = _safe_priority(cat_cfg.default_priority, Priority.MEDIUM)
+                if sentiment == Sentiment.ANGRY and priority == Priority.LOW:
+                    priority = Priority.HIGH
+                needs_human = cat_cfg.auto_escalate or asks_human or (
+                    sentiment == Sentiment.ANGRY and cfg.escalation.escalate_on_angry_sentiment
+                )
+                can_auto_resolve = cat_cfg.auto_resolve and not needs_human
+                reply = (
+                    cat_cfg.reply_template.format(sender_name=sender_name, **entities)
+                    if cat_cfg.reply_template
+                    else (
+                        f"Hi {sender_name}, thanks for reaching out regarding {cat_cfg.label}. "
+                        f"I've routed your request to our {cat_cfg.queue} team and we'll update you shortly."
+                    )
+                )
+                return TriageResult(
+                    category=cat_id,
+                    priority=priority,
+                    sentiment=sentiment,
+                    language="en",
+                    confidence=0.88,
+                    summary=_build_summary(text, cat_id, entities),
+                    extracted_entities=entities,
+                    suggested_reply=reply,
+                    can_auto_resolve=can_auto_resolve,
+                    needs_human=needs_human,
+                    escalation_reason=(
+                        f"{cat_cfg.label} requires agent review" if needs_human else None
+                    ),
+                    engine_used="rules",
+                )
+
+        # 2. Built-in priority-ordered intent rules
         if any(
             k in lower
             for k in [
@@ -110,7 +141,7 @@ class RuleBasedTriageEngine:
                 "stolen card", "account takeover", "someone else logged", "otp",
             ]
         ):
-            category = Category.ACCOUNT_SECURITY
+            category = "account_security"
             priority = Priority.URGENT
             confidence = 0.94
             needs_human = True
@@ -126,7 +157,7 @@ class RuleBasedTriageEngine:
             k in lower
             for k in ["refund", "return", "money back", "cancel order", "cancellation", "damaged item"]
         ):
-            category = Category.REFUND_RETURN
+            category = "refund_return"
             priority = Priority.HIGH if sentiment in {Sentiment.ANGRY, Sentiment.FRUSTRATED} else Priority.MEDIUM
             confidence = 0.87
             needs_human = True
@@ -146,7 +177,7 @@ class RuleBasedTriageEngine:
                 "credit card", "upi", "subscription", "receipt", "overcharged", "deducted",
             ]
         ):
-            category = Category.BILLING
+            category = "billing"
             is_urgent_billing = any(k in lower for k in ["charged twice", "double charge", "overcharged", "deducted"])
             priority = Priority.HIGH if is_urgent_billing or sentiment == Sentiment.ANGRY else Priority.MEDIUM
             confidence = 0.86
@@ -159,7 +190,7 @@ class RuleBasedTriageEngine:
                 "You'll receive an update right here on WhatsApp."
                 if needs_human
                 else f"Hi {sender_name}, I've received your billing question and queued it for review. "
-                "You can also download invoices anytime from Account → Billing History."
+                "You can also download invoices anytime from Account -> Billing History."
             )
 
         elif any(
@@ -169,7 +200,7 @@ class RuleBasedTriageEngine:
                 "shipment", "delayed", "package", "courier", "ord-", "order status",
             ]
         ):
-            category = Category.ORDER_STATUS
+            category = "order_status"
             priority = Priority.HIGH if "delayed" in lower or sentiment == Sentiment.ANGRY else Priority.MEDIUM
             has_order_id = "order_id" in entities
             confidence = 0.89 if has_order_id else 0.78
@@ -180,7 +211,7 @@ class RuleBasedTriageEngine:
                 reply = (
                     f"Hi {sender_name}, I found reference {entities['order_id']} in your message. "
                     "Our Logistics team is checking the latest courier scan and will update you here shortly. "
-                    "In the meantime, live tracking is available in Account → Orders."
+                    "In the meantime, live tracking is available in Account -> Orders."
                 )
             else:
                 reply = (
@@ -193,9 +224,10 @@ class RuleBasedTriageEngine:
             for k in [
                 "error", "bug", "crash", "not loading", "500", "404", "api",
                 "outage", "down", "login", "sign in", "broken", "doesn't work", "can't access",
+                "password",
             ]
         ):
-            category = Category.TECHNICAL
+            category = "technical"
             if "password" in lower or "reset password" in lower or "forgot password" in lower:
                 priority = Priority.LOW
                 confidence = 0.90
@@ -224,7 +256,7 @@ class RuleBasedTriageEngine:
             k in lower
             for k in ["pricing", "price", "quote", "enterprise", "demo", "bulk", "plan", "upgrade", "buy"]
         ):
-            category = Category.SALES_INQUIRY
+            category = "sales_inquiry"
             priority = Priority.MEDIUM
             confidence = 0.85
             needs_human = asks_human or "enterprise" in lower or "bulk" in lower
@@ -240,20 +272,19 @@ class RuleBasedTriageEngine:
             k in lower
             for k in ["hours", "open today", "timing", "when are you open", "contact email", "support hours"]
         ):
-            category = Category.GENERAL
+            category = "general"
             priority = Priority.LOW
             confidence = 0.92
             needs_human = asks_human
             can_auto_resolve = not asks_human
             escalation_reason = "Customer requested a human agent" if asks_human else None
             reply = (
-                f"Hi {sender_name}, our human support team is available Monday–Saturday, "
-                "9:00 AM to 8:00 PM IST, and automated triage is live 24/7. "
+                f"Hi {sender_name}, our human support team is available {cfg.business.support_hours}. "
                 "Reply anytime if there's something specific I can help with!"
             )
 
         else:
-            category = Category.GENERAL
+            category = cfg.default_category
             priority = Priority.MEDIUM if asks_human or sentiment in {Sentiment.ANGRY, Sentiment.FRUSTRATED} else Priority.LOW
             confidence = 0.62
             needs_human = asks_human or sentiment == Sentiment.ANGRY
@@ -269,7 +300,6 @@ class RuleBasedTriageEngine:
                 "Could you share a few more details (like an order ID or screenshot) while we connect you?"
             )
 
-        # Force escalation if customer explicitly asks for a human or is angry
         if asks_human and not needs_human:
             needs_human = True
             can_auto_resolve = False
@@ -298,16 +328,24 @@ def _parse_json_response(raw_text: str, engine_name: str) -> TriageResult:
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
     data = json.loads(cleaned)
+    if "category" in data and isinstance(data["category"], str):
+        data["category"] = data["category"].strip().lower().replace(" ", "_")
     data["engine_used"] = engine_name
     return TriageResult.model_validate(data)
 
 
 class TriageEngine:
-    """Modular triage engine supporting Gemini, OpenAI-compatible APIs, and deterministic fallback."""
+    """Modular triage engine supporting Gemini, OpenAI-compatible APIs, and YAML-driven fallback."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        business_config: BusinessTriageConfig | None = None,
+    ) -> None:
         self.settings = settings
-        self.rules = RuleBasedTriageEngine()
+        self.business_config = business_config or load_business_config(settings.triage_config_path)
+        self.system_prompt = self.business_config.build_system_prompt()
+        self.rules = RuleBasedTriageEngine(self.business_config)
 
     async def triage(
         self,
@@ -353,7 +391,7 @@ class TriageEngine:
             f"{self.settings.gemini_model}:generateContent"
         )
         payload = {
-            "system_instruction": {"parts": [{"text": TRIAGE_SYSTEM_PROMPT}]},
+            "system_instruction": {"parts": [{"text": self.system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {
                 "temperature": 0.1,
@@ -379,7 +417,7 @@ class TriageEngine:
             "temperature": 0.1,
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": TRIAGE_SYSTEM_PROMPT},
+                {"role": "system", "content": self.system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }

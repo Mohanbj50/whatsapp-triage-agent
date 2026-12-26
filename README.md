@@ -1,6 +1,6 @@
 # WhatsApp Triage Customer Support Automation Agent
 
-A production-structured **FastAPI** automation agent that receives incoming WhatsApp messages (via Meta WhatsApp Business Cloud API), triages them with AI (**Google Gemini**, **OpenAI-compatible**, or a zero-dependency **deterministic rule-based fallback**), routes them to the right support queue with SLA targets, sends automated replies, dispatches escalation webhooks (Slack, Zendesk, Freshdesk, n8n), and includes a **web-based triage console & simulator**.
+A production-ready **FastAPI** automation agent that receives incoming WhatsApp messages (via Meta WhatsApp Business Cloud API), triages them with AI (**Google Gemini**, **OpenAI-compatible**, or a zero-dependency **deterministic rule-based fallback**), routes them to customizable queues with SLA targets, sends automated replies, dispatches escalation webhooks (Slack, Zendesk, Freshdesk, n8n), and includes a **protected web triage console & simulator**.
 
 ## Features
 
@@ -9,32 +9,66 @@ A production-structured **FastAPI** automation agent that receives incoming What
   - Duplicate message ID deduplication (safe for Meta webhook retries)
   - Handles text, interactive button/list replies, media captions, voice notes, and shared locations
   - Safe **dry-run mode** out of the box when WhatsApp credentials are unset
+- **Customizable YAML Business Rules & AI Prompt** ([config/triage_rules.yaml](config/triage_rules.yaml))
+  - Customize company name, industry, reply tone, support hours, and extra LLM rules without touching Python code
+  - Add/edit categories, target queues, SLA minutes, escalation policies, keywords, and reply templates
 - **Modular Triage Engine** (`app/triage.py`)
-  - Structured classification into: `account_security`, `billing`, `refund_return`, `order_status`, `technical`, `sales_inquiry`, `general`
-  - Priority (`urgent`, `high`, `medium`, `low`), sentiment (`positive`, `neutral`, `frustrated`, `angry`), confidence score, entity extraction (`order_id`, `email`, `amount`), concise agent summary, and drafted WhatsApp reply
+  - Structured classification with priority, sentiment, confidence score, entity extraction (`order_id`, `email`, `amount`), agent summary, and drafted WhatsApp reply
   - Supports **Gemini** (`GEMINI_API_KEY`), **OpenAI-compatible** (`OPENAI_API_KEY`), and automatic fallback to deterministic rules so messages are never dropped
-- **Routing & Escalation Policy** (`app/router.py`)
-  - Maps categories to queues (`trust-and-safety`, `billing`, `billing-returns`, `logistics`, `tech-support`, `sales`, `general-support`)
-  - Assigns SLA targets (`urgent`: 15m, `high`: 60m, `medium`: 240m, `low`: 720m)
-  - Auto-resolves routine FAQs when confidence meets threshold and no human handoff is needed
-  - Sends Slack-compatible JSON payloads to `ESCALATION_WEBHOOK_URL` on escalations
+- **Dashboard & Admin API Authentication** (`app/security.py`)
+  - Supports **HTTP Basic Auth** (`DASHBOARD_USERNAME` + `DASHBOARD_PASSWORD`) for browser access and **`X-API-Key`** / **`Authorization: Bearer`** (`ADMIN_API_KEY`) for automations
+  - Disabled automatically when both `DASHBOARD_PASSWORD` and `ADMIN_API_KEY` are empty (frictionless local development)
+  - Keeps `/api/health` and `/webhook` reachable (Meta webhooks are protected by verify token and HMAC signature)
 - **Persistence** (`app/database.py`)
   - Thread-safe SQLite database (`data/triage.db`) in WAL mode
   - Groups follow-up messages into active customer tickets and preserves full conversation history + audit events
-- **Triage Console & Simulator** (`GET /`)
-  - Live KPI strip, searchable/filterable ticket queue, conversation thread, agent controls, and one-click sample message simulator
+- **One-Click Deployment** (`Dockerfile` + `render.yaml`)
+  - Production non-root container image with healthcheck and Render Blueprint including a persistent disk for SQLite
 
-## Quick Start
+## Quick Start (Local)
 
 ```bash
 cd whatsapp-triage-agent
 cp .env.example .env
-# Activate venv and run server
 source .venv/bin/activate
 uvicorn app.main:app --reload --port 8000
 ```
 
-Open the console in your browser to simulate incoming WhatsApp messages immediately without any API keys.
+## Deploy with Docker
+
+```bash
+docker build -t whatsapp-triage-agent .
+docker run -p 8000:8000 \
+  --env-file .env \
+  -v $(pwd)/data:/app/data \
+  whatsapp-triage-agent
+```
+
+## Deploy to Render (Blueprint)
+
+1. Push this repo to GitHub and choose **New → Blueprint** in Render.
+2. Render detects `render.yaml` automatically, creates a persistent disk at `/app/data`, and auto-generates `DASHBOARD_PASSWORD`, `ADMIN_API_KEY`, and `WHATSAPP_VERIFY_TOKEN`.
+3. Add your secrets in Render's Environment tab: `GEMINI_API_KEY` (or `OPENAI_API_KEY`), `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, and optional `ESCALATION_WEBHOOK_URL`.
+4. Once live, set `SEND_WHATSAPP_REPLIES=true` and point Meta's webhook callback URL to `https://<your-render-url>/webhook`.
+
+## Customizing Categories, Queues & Prompt
+
+Edit `config/triage_rules.yaml` (or point `TRIAGE_CONFIG_PATH` to your own file). Example custom category:
+
+```yaml
+categories:
+  gst_invoice:
+    label: "GST Invoice"
+    queue: "finance-india"
+    description: "Requests for GST-compliant tax invoices or GSTIN updates."
+    default_priority: "low"
+    auto_escalate: false
+    auto_resolve: false
+    keywords: ["gst", "gstin", "tax invoice", "hsn"]
+    reply_template: "Hi {sender_name}, I've routed your GST invoice request to our Finance team."
+```
+
+Restart the server — both the LLM system prompt, rule-based fallback, routing engine, and dashboard queue dropdown update automatically.
 
 ## Running Tests
 
@@ -43,31 +77,18 @@ source .venv/bin/activate
 pytest -v
 ```
 
-## Connecting Real Services
-
-Edit `.env`:
-
-1. **Meta WhatsApp Cloud API**
-   - Set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`
-   - Point Meta webhook callback URL (via HTTPS tunnel/deployment) to `https://<your-domain>/webhook`
-   - Set `SEND_WHATSAPP_REPLIES=true` when ready to send live outbound WhatsApp messages
-2. **LLM Triage**
-   - Set `GEMINI_API_KEY` (default model `gemini-2.5-flash`) **or** `OPENAI_API_KEY` (default model `gpt-4o-mini`)
-   - Leave `TRIAGE_PROVIDER=auto` (falls back automatically to rule-based classifier if LLM is unavailable)
-3. **Escalation Webhook (Slack / n8n / Zendesk / Freshdesk)**
-   - Set `ESCALATION_WEBHOOK_URL` (and optional `ESCALATION_WEBHOOK_TOKEN`)
-
 ## API Endpoints
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/` | Triage console & simulator UI |
-| `GET` | `/api/health` | Engine mode, WhatsApp mode, and config status |
-| `GET` | `/webhook` | Meta webhook verification challenge |
-| `POST` | `/webhook` | Meta incoming WhatsApp messages |
-| `POST` | `/api/simulate` | Simulate an inbound message locally |
-| `GET` | `/api/stats` | Aggregated ticket & auto-resolution metrics |
-| `GET` | `/api/tickets` | List/filter tickets |
-| `GET` | `/api/tickets/{id}` | Ticket detail, messages, and audit timeline |
-| `PATCH` | `/api/tickets/{id}` | Update status, priority, category, or queue |
-| `POST` | `/api/tickets/{id}/reply` | Send a human agent reply (optionally resolve) |
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | Health check, engine mode, WhatsApp mode, auth status |
+| `GET` | `/webhook` | Verify token | Meta webhook verification challenge |
+| `POST` | `/webhook` | HMAC SHA-256 | Meta incoming WhatsApp messages |
+| `GET` | `/` | Basic / API key | Triage console & simulator UI |
+| `GET` | `/api/config` | Basic / API key | Active business profile, categories, queues, SLAs |
+| `POST` | `/api/simulate` | Basic / API key | Simulate an inbound message locally |
+| `GET` | `/api/stats` | Basic / API key | Aggregated ticket & auto-resolution metrics |
+| `GET` | `/api/tickets` | Basic / API key | List/filter tickets |
+| `GET` | `/api/tickets/{id}` | Basic / API key | Ticket detail, messages, and audit timeline |
+| `PATCH` | `/api/tickets/{id}` | Basic / API key | Update status, priority, category, or queue |
+| `POST` | `/api/tickets/{id}/reply` | Basic / API key | Send a human agent reply (optionally resolve) |

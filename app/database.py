@@ -185,7 +185,7 @@ class TriageDatabase:
                         (
                             incoming.sender_name,
                             new_status,
-                            triage.category.value,
+                            triage.category,
                             new_prio,
                             triage.sentiment.value,
                             triage.language,
@@ -219,7 +219,7 @@ class TriageDatabase:
                         incoming.sender_wa_id,
                         incoming.sender_name,
                         routing.status.value,
-                        triage.category.value,
+                        triage.category,
                         triage.priority.value,
                         triage.sentiment.value,
                         triage.language,
@@ -262,7 +262,7 @@ class TriageDatabase:
                 (
                     ticket_id,
                     "triaged",
-                    f"Classified as {triage.category.value} ({triage.priority.value}) → queue '{routing.queue}' via {triage.engine_used}",
+                    f"Classified as {triage.category} ({triage.priority.value}) → queue '{routing.queue}' via {triage.engine_used}",
                     now,
                 ),
             )
