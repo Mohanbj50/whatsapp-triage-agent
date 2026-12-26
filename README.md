@@ -1,5 +1,9 @@
 # WhatsApp Triage Customer Support Automation Agent
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Try%20Interactive%20Simulator-0f7a53?style=for-the-badge)](https://mohanbj50.github.io/whatsapp-triage-agent/)
+
+> **Try it live:** [https://mohanbj50.github.io/whatsapp-triage-agent/](https://mohanbj50.github.io/whatsapp-triage-agent/) — interactive browser simulation mirroring the real triage rules, entity extraction, queue routing, SLA assignment, and agent handoff UI.
+
 A production-ready **FastAPI** automation agent that receives incoming WhatsApp messages (via Meta WhatsApp Business Cloud API), triages them with AI (**Google Gemini**, **OpenAI-compatible**, or a zero-dependency **deterministic rule-based fallback**), routes them to customizable queues with SLA targets, sends automated replies, dispatches escalation webhooks (Slack, Zendesk, Freshdesk, n8n), and includes a **protected web triage console & simulator**.
 
 ## Features
